@@ -1,0 +1,60 @@
+#!/bin/bash
+# App tier user data (runs once at first boot as root).
+set -euo pipefail
+exec > >(tee -a /var/log/user-data.log) 2>&1
+export DEBIAN_FRONTEND=noninteractive
+export HOME=/root
+echo "[user-data] app tier: start"
+
+apt-get update -y
+apt-get install -y mysql-client-core-8.0 unzip curl jq openssl
+
+${install_aws_cli}
+
+# Node.js ${node_version} (22 LTS): official tarball, checked against a pinned SHA-256.
+NODE_TARBALL="node-v${node_version}-linux-x64.tar.gz"
+curl -fsSL "https://nodejs.org/dist/v${node_version}/$NODE_TARBALL" -o "/tmp/$NODE_TARBALL"
+echo "${node_sha256}  /tmp/$NODE_TARBALL" | sha256sum -c -
+mkdir -p /usr/local/lib/nodejs
+tar -xzf "/tmp/$NODE_TARBALL" -C /usr/local/lib/nodejs
+ln -sf "/usr/local/lib/nodejs/node-v${node_version}-linux-x64/bin/node" /usr/local/bin/node
+ln -sf "/usr/local/lib/nodejs/node-v${node_version}-linux-x64/bin/npm" /usr/local/bin/npm
+ln -sf "/usr/local/lib/nodejs/node-v${node_version}-linux-x64/bin/npx" /usr/local/bin/npx
+node --version
+
+# Application code from the dedicated S3 bucket (instance role credentials)
+aws s3 cp "s3://${bucket}/${backend_key}" /tmp/backend-bundle.zip --region ${region}
+mkdir -p /opt/todo/backend
+unzip -q -o /tmp/backend-bundle.zip -d /opt/todo/backend
+mv /opt/todo/backend/schema.sql /opt/todo/schema.sql
+chmod 644 /opt/todo/schema.sql
+cd /opt/todo/backend
+npm ci --omit=dev
+chown -R www-data:www-data /opt/todo/backend
+
+cat > /etc/systemd/system/todo.service <<'UNIT'
+[Unit]
+Description=Todo API
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/todo/backend
+ExecStart=/usr/local/bin/node server.js
+Restart=always
+User=www-data
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# Re-runnable database/.env synchronisation script
+cat > /usr/local/sbin/todo-init-db.sh <<'INITSCRIPT'
+${init_script}
+INITSCRIPT
+chmod 700 /usr/local/sbin/todo-init-db.sh
+
+systemctl daemon-reload
+systemctl enable todo
+/usr/local/sbin/todo-init-db.sh   # creates .env, starts the service, checks /api/health
+echo "[user-data] app tier: done"

@@ -1,0 +1,56 @@
+#!/bin/bash
+# Web tier user data (runs once at first boot as root).
+set -euo pipefail
+exec > >(tee -a /var/log/user-data.log) 2>&1
+export DEBIAN_FRONTEND=noninteractive
+export HOME=/root
+echo "[user-data] web tier: start"
+
+apt-get update -y
+apt-get install -y nginx unzip curl
+
+${install_aws_cli}
+
+# Static frontend (index.html, style.css, app.js) from the dedicated S3 bucket
+aws s3 cp "s3://${bucket}/${frontend_key}" /tmp/frontend-bundle.zip --region ${region}
+mkdir -p /var/www/todo
+unzip -q -o /tmp/frontend-bundle.zip -d /var/www/todo
+chown -R root:root /var/www/todo
+find /var/www/todo -type d -exec chmod 755 {} +
+find /var/www/todo -type f -exec chmod 644 {} +
+
+# Same layout as nginx/todo.conf from Module 4, with proxy_pass set to the App tier.
+cat > /etc/nginx/sites-available/todo <<'NGINX'
+server {
+    listen 80;
+    server_name _;
+
+    root /var/www/todo;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    location = /healthz {
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location /api/ {
+        proxy_pass http://${app_private_ip}:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+NGINX
+
+ln -sf /etc/nginx/sites-available/todo /etc/nginx/sites-enabled/todo
+rm -f /etc/nginx/sites-enabled/default
+nginx -t
+systemctl enable nginx
+systemctl restart nginx
+echo "[user-data] web tier: done"

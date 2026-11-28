@@ -1,0 +1,37 @@
+# ---- AWS CLI v2: installed only after its GPG signature is verified ----
+# Follows the official AWS procedure: import the AWS CLI Team public key, check its
+# fingerprint against the one published in the AWS documentation, then verify the
+# installer's detached signature. Any failure stops the script (set -e).
+apt-get install -y gnupg unzip curl
+AWSTMP=$(mktemp -d)
+export GNUPGHOME="$AWSTMP/gnupg"
+mkdir -m 700 "$GNUPGHOME"
+
+cat > "$AWSTMP/aws-cli-public-key.asc" <<'AWSKEY'
+${pubkey}
+AWSKEY
+
+# 1. The key file must carry exactly the published fingerprint.
+KEY_FPR=$(gpg --batch --show-keys --with-colons "$AWSTMP/aws-cli-public-key.asc" | awk -F: '$1=="fpr" && !seen++ {print $10}')
+if [ "$KEY_FPR" != '${fingerprint}' ]; then
+  echo "[user-data] ERROR: AWS CLI public key fingerprint mismatch" >&2
+  exit 1
+fi
+gpg --batch --import "$AWSTMP/aws-cli-public-key.asc"
+
+# 2. Download the installer and its signature, then require a valid signature
+#    made by that exact primary key.
+curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o "$AWSTMP/awscliv2.zip"
+curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip.sig -o "$AWSTMP/awscliv2.zip.sig"
+GPG_STATUS=$(gpg --batch --status-fd 1 --verify "$AWSTMP/awscliv2.zip.sig" "$AWSTMP/awscliv2.zip" 2>/dev/null || true)
+if ! printf '%s\n' "$GPG_STATUS" | grep -Eq '^\[GNUPG:\] VALIDSIG .* ${fingerprint}$'; then
+  echo "[user-data] ERROR: AWS CLI installer signature is not valid" >&2
+  exit 1
+fi
+
+# 3. Only now unpack and run the installer.
+unzip -q "$AWSTMP/awscliv2.zip" -d "$AWSTMP"
+"$AWSTMP/aws/install"
+unset GNUPGHOME
+rm -rf "$AWSTMP"
+aws --version

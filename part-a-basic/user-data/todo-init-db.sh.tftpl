@@ -1,0 +1,142 @@
+#!/bin/bash
+# todo-init-db.sh - keeps the MySQL application user and /opt/todo/backend/.env in sync.
+#
+# Usage (through Session Manager):
+#   sudo /usr/local/sbin/todo-init-db.sh            repair/initialise; changes nothing if already in sync
+#   sudo /usr/local/sbin/todo-init-db.sh --rotate   force a new application password
+#
+# Design:
+#  - If .env already holds a password that really works against MySQL, nothing is changed.
+#  - Otherwise a new password is set in MySQL, proven with a real login, and only then written to .env.
+#  - Passwords are never printed, never put on a command line, and never leave this host.
+set -euo pipefail
+umask 077
+
+REGION='${region}'
+DB_HOST='${db_host}'
+SECRET_ARN='${master_secret_arn}'
+APP_HOST_PATTERN='${app_host_pattern}'
+APP_DIR=/opt/todo/backend
+SCHEMA=/opt/todo/schema.sql
+APP_USER=todo_user
+DB_NAME=todo_app
+
+ROTATE=0
+if [ "$#" -gt 0 ] && [ "$1" = "--rotate" ]; then ROTATE=1; fi
+
+# The host pattern is placed inside SQL text, so only a safe character set is allowed.
+case "$APP_HOST_PATTERN" in
+  ''|*[!0-9A-Za-z.%_-]*)
+    echo "[init] ERROR: unsafe MySQL host pattern" >&2
+    exit 1
+    ;;
+esac
+
+TMP_ENV=""
+cleanup() {
+  if [ -n "$TMP_ENV" ]; then rm -f "$TMP_ENV"; fi
+  unset MASTER_PASS APP_PASS CURRENT_PASS 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'echo "[init] ERROR: failed near line $LINENO" >&2' ERR
+
+# mysql_as USER PASSWORD [mysql arguments...]
+# The password travels in the environment of one mysql process, never as an argument.
+mysql_as() {
+  local user="$1" pass="$2"
+  shift 2
+  MYSQL_PWD="$pass" mysql -h "$DB_HOST" -u "$user" --ssl-mode=REQUIRED "$@"
+}
+
+echo "[init] reading master credentials from Secrets Manager"
+SECRET_JSON=$(aws secretsmanager get-secret-value --region "$REGION" \
+  --secret-id "$SECRET_ARN" --query SecretString --output text)
+MASTER_USER=$(printf '%s' "$SECRET_JSON" | jq -r .username)
+MASTER_PASS=$(printf '%s' "$SECRET_JSON" | jq -r .password)
+unset SECRET_JSON
+
+echo "[init] waiting for RDS to accept connections"
+ready=0
+for i in $(seq 1 30); do
+  if mysql_as "$MASTER_USER" "$MASTER_PASS" -e 'SELECT 1' >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 10
+done
+if [ "$ready" -ne 1 ]; then
+  echo "[init] ERROR: RDS did not become reachable" >&2
+  exit 1
+fi
+
+echo "[init] loading schema (idempotent)"
+mysql_as "$MASTER_USER" "$MASTER_PASS" < "$SCHEMA"
+
+rotate_app_credentials() {
+  # Hex only: nothing that needs escaping in SQL, shell or .env.
+  APP_PASS=$(openssl rand -hex 24)
+
+  echo "[init] setting the application user's password in MySQL"
+  # CREATE USER IF NOT EXISTS never changes an existing password, so ALTER USER always follows.
+  mysql_as "$MASTER_USER" "$MASTER_PASS" <<SQL
+CREATE USER IF NOT EXISTS '$APP_USER'@'$APP_HOST_PATTERN' IDENTIFIED BY '$APP_PASS';
+ALTER USER '$APP_USER'@'$APP_HOST_PATTERN' IDENTIFIED BY '$APP_PASS';
+GRANT SELECT, INSERT, UPDATE, DELETE ON $DB_NAME.* TO '$APP_USER'@'$APP_HOST_PATTERN';
+SQL
+
+  echo "[init] verifying a real login as the application user"
+  mysql_as "$APP_USER" "$APP_PASS" "$DB_NAME" -e 'SELECT 1 FROM tasks LIMIT 1' >/dev/null
+
+  echo "[init] writing .env (atomic replace)"
+  TMP_ENV=$(mktemp "$APP_DIR/.env.new.XXXXXX")
+  cat > "$TMP_ENV" <<ENV
+PORT=3000
+HOST=0.0.0.0
+DB_HOST=$DB_HOST
+DB_PORT=3306
+DB_USER=$APP_USER
+DB_PASSWORD=$APP_PASS
+DB_NAME=$DB_NAME
+SERVE_FRONTEND=false
+ENV
+  chown www-data:www-data "$TMP_ENV"
+  chmod 600 "$TMP_ENV"
+  mv -f "$TMP_ENV" "$APP_DIR/.env"
+  TMP_ENV=""
+}
+
+CURRENT_PASS=""
+if [ -f "$APP_DIR/.env" ]; then
+  CURRENT_PASS=$(sed -n '/^DB_PASSWORD=/{s/^DB_PASSWORD=//p;q}' "$APP_DIR/.env")
+fi
+
+CHANGED=0
+if [ "$ROTATE" -eq 0 ] && [ -n "$CURRENT_PASS" ] \
+   && mysql_as "$APP_USER" "$CURRENT_PASS" "$DB_NAME" -e 'SELECT 1 FROM tasks LIMIT 1' >/dev/null 2>&1; then
+  echo "[init] .env and MySQL are already in sync; nothing to change"
+else
+  rotate_app_credentials
+  CHANGED=1
+fi
+
+if [ "$CHANGED" -eq 1 ]; then
+  echo "[init] restarting the todo service"
+  systemctl restart todo
+else
+  systemctl start todo
+fi
+
+echo "[init] waiting for the API health check"
+healthy=0
+for i in $(seq 1 15); do
+  if curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
+    healthy=1
+    break
+  fi
+  sleep 2
+done
+if [ "$healthy" -ne 1 ]; then
+  echo "[init] ERROR: API health check failed (see: journalctl -u todo)" >&2
+  exit 1
+fi
+echo "[init] done"

@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (git-ignored) only if you want to override defaults.
+# Never put passwords or keys in this file.
+
+region      = "ap-south-1"
+aws_profile = "devops"
+name_prefix = "m7-partb"
+
+# Cost / availability switches (see the README for the trade-offs).
+db_multi_az              = true
+db_backup_retention_days = 1
+nat_gateway_per_az       = false

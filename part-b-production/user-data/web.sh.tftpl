@@ -1,0 +1,66 @@
+#!/bin/bash
+# Frontend tier user data (runs once at first boot as root). This instance has no public IP.
+set -euo pipefail
+exec > >(tee -a /var/log/user-data.log) 2>&1
+export DEBIAN_FRONTEND=noninteractive
+export HOME=/root
+echo "[user-data] frontend tier: start"
+
+apt-get update -y
+apt-get install -y nginx unzip curl
+
+${install_aws_cli}
+
+# Static frontend (index.html, style.css, app.js) from the dedicated S3 bucket
+aws s3 cp "s3://${bucket}/${frontend_key}" /tmp/frontend-bundle.zip --region ${region}
+mkdir -p /var/www/todo
+unzip -q -o /tmp/frontend-bundle.zip -d /var/www/todo
+chown -R root:root /var/www/todo
+find /var/www/todo -type d -exec chmod 755 {} +
+find /var/www/todo -type f -exec chmod 644 {} +
+
+# Same layout as nginx/todo.conf from Module 4. API calls go to the INTERNAL load balancer.
+# The backend address is held in a variable together with a resolver so that Nginx looks the
+# name up again regularly; the internal ALB's private addresses can change over time.
+cat > /etc/nginx/sites-available/todo <<'NGINX'
+server {
+    listen 80;
+    server_name _;
+    server_tokens off;
+
+    root /var/www/todo;
+    index index.html;
+
+    add_header X-Content-Type-Options nosniff always;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    # Answered by Nginx itself: used by the public ALB Target Group health check.
+    location = /healthz {
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location /api/ {
+        resolver ${resolver_ip} valid=10s ipv6=off;
+        set $app_backend "http://${internal_alb_dns}";
+        proxy_pass $app_backend;
+        proxy_http_version 1.1;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+NGINX
+
+ln -sf /etc/nginx/sites-available/todo /etc/nginx/sites-enabled/todo
+rm -f /etc/nginx/sites-enabled/default
+nginx -t
+systemctl enable nginx
+systemctl restart nginx
+echo "[user-data] frontend tier: done"

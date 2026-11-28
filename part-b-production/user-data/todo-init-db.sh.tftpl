@@ -1,0 +1,196 @@
+#!/bin/bash
+# todo-init-db.sh (Part B) - keeps the MySQL application user, the shared Secrets Manager
+# credential and this instance's /opt/todo/backend/.env in sync.
+#
+# Two backend instances share ONE MySQL user, so one instance must own the password:
+#   initializer  creates/updates the MySQL user and stores the password in the shared secret
+#   follower     waits for that secret, proves the password works, then writes its own .env
+#
+# Usage (through Session Manager):
+#   sudo /usr/local/sbin/todo-init-db.sh            repair/initialise; changes nothing if already in sync
+#   sudo /usr/local/sbin/todo-init-db.sh --rotate   (initializer only) force a new password; then run
+#                                                   this script on the follower to pick it up
+#
+# Passwords are never printed, never put on a command line, and never pass through Terraform.
+set -euo pipefail
+umask 077
+
+REGION='${region}'
+DB_HOST='${db_host}'
+MASTER_SECRET_ARN='${master_secret_arn}'
+APP_SECRET_ARN='${app_secret_arn}'
+APP_HOST_PATTERN='${app_host_pattern}'
+ROLE='${init_role}'
+APP_DIR=/opt/todo/backend
+SCHEMA=/opt/todo/schema.sql
+APP_USER=todo_user
+DB_NAME=todo_app
+
+ROTATE=0
+if [ "$#" -gt 0 ] && [ "$1" = "--rotate" ]; then ROTATE=1; fi
+
+# The host pattern is placed inside SQL text, so only a safe character set is allowed.
+case "$APP_HOST_PATTERN" in
+  ''|*[!0-9A-Za-z.%_-]*)
+    echo "[init] ERROR: unsafe MySQL host pattern" >&2
+    exit 1
+    ;;
+esac
+case "$ROLE" in
+  initializer|follower) ;;
+  *)
+    echo "[init] ERROR: unknown role" >&2
+    exit 1
+    ;;
+esac
+
+TMP_ENV=""
+cleanup() {
+  if [ -n "$TMP_ENV" ]; then rm -f "$TMP_ENV"; fi
+  unset MASTER_PASS APP_PASS SHARED_PASS CURRENT_PASS 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'echo "[init] ERROR: failed near line $LINENO" >&2' ERR
+
+# mysql_as USER PASSWORD [mysql arguments...]
+# The password travels in the environment of one mysql process, never as an argument.
+mysql_as() {
+  local user="$1" pass="$2"
+  shift 2
+  MYSQL_PWD="$pass" mysql -h "$DB_HOST" -u "$user" --ssl-mode=REQUIRED "$@"
+}
+
+# Password stored in the shared secret, or nothing if the secret has no value yet.
+shared_secret_password() {
+  local json
+  json=$(aws secretsmanager get-secret-value --region "$REGION" \
+    --secret-id "$APP_SECRET_ARN" --query SecretString --output text 2>/dev/null) || return 0
+  printf '%s' "$json" | jq -r '.password // empty'
+}
+
+# True when the application user can really log in and read the schema with this password.
+app_login_ok() {
+  mysql_as "$APP_USER" "$1" "$DB_NAME" -e 'SELECT 1 FROM tasks LIMIT 1' >/dev/null 2>&1
+}
+
+write_env() {
+  local pass="$1"
+  TMP_ENV=$(mktemp "$APP_DIR/.env.new.XXXXXX")
+  cat > "$TMP_ENV" <<ENV
+PORT=3000
+HOST=0.0.0.0
+DB_HOST=$DB_HOST
+DB_PORT=3306
+DB_USER=$APP_USER
+DB_PASSWORD=$pass
+DB_NAME=$DB_NAME
+SERVE_FRONTEND=false
+ENV
+  chown www-data:www-data "$TMP_ENV"
+  chmod 600 "$TMP_ENV"
+  mv -f "$TMP_ENV" "$APP_DIR/.env"
+  TMP_ENV=""
+}
+
+initialize_database_user() {
+  echo "[init] reading master credentials from Secrets Manager"
+  local secret_json
+  secret_json=$(aws secretsmanager get-secret-value --region "$REGION" \
+    --secret-id "$MASTER_SECRET_ARN" --query SecretString --output text)
+  MASTER_USER=$(printf '%s' "$secret_json" | jq -r .username)
+  MASTER_PASS=$(printf '%s' "$secret_json" | jq -r .password)
+
+  echo "[init] waiting for RDS to accept connections"
+  local ready=0 i
+  for i in $(seq 1 30); do
+    if mysql_as "$MASTER_USER" "$MASTER_PASS" -e 'SELECT 1' >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    sleep 10
+  done
+  if [ "$ready" -ne 1 ]; then
+    echo "[init] ERROR: RDS did not become reachable" >&2
+    exit 1
+  fi
+
+  echo "[init] loading schema (idempotent)"
+  mysql_as "$MASTER_USER" "$MASTER_PASS" < "$SCHEMA"
+
+  SHARED_PASS=$(shared_secret_password)
+  if [ "$ROTATE" -eq 0 ] && [ -n "$SHARED_PASS" ] && app_login_ok "$SHARED_PASS"; then
+    echo "[init] shared secret and MySQL are already in sync"
+    return 0
+  fi
+
+  # Hex only: nothing that needs escaping in SQL, shell, JSON or .env.
+  APP_PASS=$(openssl rand -hex 24)
+
+  echo "[init] setting the application user's password in MySQL"
+  # CREATE USER IF NOT EXISTS never changes an existing password, so ALTER USER always follows.
+  mysql_as "$MASTER_USER" "$MASTER_PASS" <<SQL
+CREATE USER IF NOT EXISTS '$APP_USER'@'$APP_HOST_PATTERN' IDENTIFIED BY '$APP_PASS';
+ALTER USER '$APP_USER'@'$APP_HOST_PATTERN' IDENTIFIED BY '$APP_PASS';
+GRANT SELECT, INSERT, UPDATE, DELETE ON $DB_NAME.* TO '$APP_USER'@'$APP_HOST_PATTERN';
+SQL
+
+  echo "[init] verifying a real login as the application user"
+  app_login_ok "$APP_PASS" || { echo "[init] ERROR: new password does not work" >&2; exit 1; }
+
+  echo "[init] storing the password in the shared secret"
+  # printf is a shell builtin, so the password never appears in a process argument list.
+  printf '{"username":"%s","password":"%s"}' "$APP_USER" "$APP_PASS" |
+    aws secretsmanager put-secret-value --region "$REGION" \
+      --secret-id "$APP_SECRET_ARN" --secret-string file:///dev/stdin >/dev/null
+  SHARED_PASS="$APP_PASS"
+}
+
+wait_for_shared_password() {
+  echo "[init] follower: waiting for the initializer to publish a working password"
+  local i
+  SHARED_PASS=""
+  for i in $(seq 1 120); do
+    SHARED_PASS=$(shared_secret_password)
+    if [ -n "$SHARED_PASS" ] && app_login_ok "$SHARED_PASS"; then
+      return 0
+    fi
+    sleep 10
+  done
+  echo "[init] ERROR: no working shared password after 20 minutes" >&2
+  exit 1
+}
+
+if [ "$ROLE" = "initializer" ]; then
+  initialize_database_user
+else
+  wait_for_shared_password
+fi
+
+CURRENT_PASS=""
+if [ -f "$APP_DIR/.env" ]; then
+  CURRENT_PASS=$(sed -n '/^DB_PASSWORD=/{s/^DB_PASSWORD=//p;q}' "$APP_DIR/.env")
+fi
+
+if [ "$CURRENT_PASS" != "$SHARED_PASS" ]; then
+  echo "[init] writing .env (atomic replace) and restarting the todo service"
+  write_env "$SHARED_PASS"
+  systemctl restart todo
+else
+  echo "[init] .env already matches the shared password"
+  systemctl start todo
+fi
+
+echo "[init] waiting for the API health check"
+healthy=0
+for i in $(seq 1 15); do
+  if curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
+    healthy=1
+    break
+  fi
+  sleep 2
+done
+if [ "$healthy" -ne 1 ]; then
+  echo "[init] ERROR: API health check failed (see: journalctl -u todo)" >&2
+  exit 1
+fi
+echo "[init] done ($ROLE)"

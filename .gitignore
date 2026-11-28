@@ -1,0 +1,46 @@
+# Terraform state and local data (state can contain secrets)
+*.tfstate
+*.tfstate.*
+.terraform/
+crash.log
+crash.*.log
+*.tfplan
+tfplan
+
+# Variable files (may hold real values); the example file is kept
+*.tfvars
+*.tfvars.json
+!terraform.tfvars.example
+
+# The provider lock file IS committed (not ignored) so provider versions are reproducible
+
+# Application bundles built from the private Module 4 repo must never be committed
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+app-bundle/
+
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.ppk
+.aws/
+credentials
+*.credentials
+
+# OS and editor files
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
+
+# Dependencies
+node_modules/
+
+# Terraform state files
+*.tfstate
+*.tfstate.*

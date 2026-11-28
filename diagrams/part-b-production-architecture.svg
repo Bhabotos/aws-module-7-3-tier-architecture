@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 800" width="1040" height="800" font-family="Segoe UI, Arial, Helvetica, sans-serif">
+  <title>Part B - Production-ready 3-tier architecture (ALB in front, all tiers private, two Availability Zones)</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#37474f"/>
+    </marker>
+    <marker id="arrowDash" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#78909c"/>
+    </marker>
+  </defs>
+  <style>
+    .t { fill: #1a1a1a; font-size: 13px; }
+    .tb { fill: #1a1a1a; font-size: 13px; font-weight: 700; }
+    .ts { fill: #37474f; font-size: 11.5px; }
+    .title { fill: #1a1a1a; font-size: 19px; font-weight: 700; }
+    .vpc { fill: #fafafa; stroke: #455a64; stroke-width: 2.5; }
+    .pub { fill: #e8f5e9; stroke: #43a047; stroke-width: 1.8; }
+    .priv { fill: #e3f2fd; stroke: #1e88e5; stroke-width: 1.8; }
+    .db { fill: #ede7f6; stroke: #5e35b1; stroke-width: 1.8; }
+    .res { fill: #ffffff; stroke: #37474f; stroke-width: 1.6; }
+    .lb { fill: #fff3e0; stroke: #ef6c00; stroke-width: 2; }
+    .gw { fill: #fff8e1; stroke: #f9a825; stroke-width: 1.8; }
+    .dash { fill: none; stroke: #90a4ae; stroke-width: 1.4; stroke-dasharray: 6 4; }
+    .flow { fill: none; stroke: #37474f; stroke-width: 2; }
+    .flowd { fill: none; stroke: #78909c; stroke-width: 1.8; stroke-dasharray: 6 4; }
+    .sync { fill: none; stroke: #5e35b1; stroke-width: 2; }
+  </style>
+
+  <rect width="1040" height="800" fill="#ffffff"/>
+  <text x="30" y="34" class="title">Part B - Production-ready 3-tier architecture (ap-south-1, two Availability Zones)</text>
+
+  <!-- Internet and gateway -->
+  <ellipse cx="85" cy="175" rx="60" ry="34" class="gw"/>
+  <text x="85" y="171" text-anchor="middle" class="tb">Internet</text>
+  <text x="85" y="188" text-anchor="middle" class="ts">users / browser</text>
+  <rect x="190" y="150" width="95" height="50" rx="6" class="gw"/>
+  <text x="237" y="172" text-anchor="middle" class="tb">Internet</text>
+  <text x="237" y="188" text-anchor="middle" class="tb">Gateway</text>
+  <path d="M145,175 L190,175" class="flow" marker-end="url(#arrow)"/>
+  <text x="167" y="165" text-anchor="middle" class="ts">HTTP 80</text>
+
+  <!-- VPC -->
+  <rect x="305" y="62" width="715" height="722" rx="10" class="vpc"/>
+  <text x="322" y="84" class="tb">VPC 10.1.0.0/16</text>
+  <text x="520" y="84" class="tb">Availability Zone a</text>
+  <text x="840" y="84" class="tb">Availability Zone b</text>
+
+  <!-- Row 1: public subnets -->
+  <rect x="325" y="98" width="330" height="160" rx="8" class="pub"/>
+  <rect x="670" y="98" width="335" height="160" rx="8" class="pub"/>
+  <text x="338" y="116" class="tb">Public subnet 10.1.1.0/24</text>
+  <text x="684" y="116" class="tb">Public subnet 10.1.2.0/24</text>
+  <text x="338" y="132" class="ts">route: 0.0.0.0/0 to Internet Gateway</text>
+  <text x="684" y="132" class="ts">route: 0.0.0.0/0 to Internet Gateway</text>
+  <rect x="345" y="144" width="640" height="46" rx="6" class="lb"/>
+  <text x="665" y="164" text-anchor="middle" class="tb">Public Application Load Balancer (internet-facing) - listener HTTP :80</text>
+  <text x="665" y="181" text-anchor="middle" class="ts">sg alb-public: 80 from the internet | forwards to Target Group web-tg (health check /healthz)</text>
+  <rect x="345" y="206" width="170" height="40" rx="6" class="res"/>
+  <text x="357" y="223" class="tb">NAT Gateway + EIP</text>
+  <text x="357" y="238" class="ts">outbound only (1 by default)</text>
+  <rect x="815" y="206" width="170" height="40" rx="6" class="dash"/>
+  <text x="827" y="223" class="ts">optional 2nd NAT Gateway</text>
+  <text x="827" y="238" class="ts">(nat_gateway_per_az = true)</text>
+
+  <!-- Row 2: private web subnets -->
+  <rect x="325" y="296" width="330" height="106" rx="8" class="priv"/>
+  <rect x="670" y="296" width="335" height="106" rx="8" class="priv"/>
+  <text x="338" y="314" class="tb">Private web subnet 10.1.11.0/24</text>
+  <text x="684" y="314" class="tb">Private web subnet 10.1.12.0/24</text>
+  <text x="338" y="329" class="ts">route: 0.0.0.0/0 to NAT Gateway</text>
+  <text x="684" y="329" class="ts">route: 0.0.0.0/0 to NAT Gateway</text>
+  <rect x="345" y="338" width="290" height="52" rx="6" class="res"/>
+  <text x="357" y="357" class="tb">Frontend EC2 #1 - Nginx :80</text>
+  <text x="357" y="375" class="ts">no public IP | web-sg: 80 from alb-public only</text>
+  <rect x="690" y="338" width="295" height="52" rx="6" class="res"/>
+  <text x="702" y="357" class="tb">Frontend EC2 #2 - Nginx :80</text>
+  <text x="702" y="375" class="ts">no public IP | web-sg: 80 from alb-public only</text>
+
+  <!-- Row 3: private app subnets with internal ALB -->
+  <rect x="325" y="440" width="330" height="184" rx="8" class="priv"/>
+  <rect x="670" y="440" width="335" height="184" rx="8" class="priv"/>
+  <text x="338" y="458" class="tb">Private app subnet 10.1.21.0/24</text>
+  <text x="684" y="458" class="tb">Private app subnet 10.1.22.0/24</text>
+  <text x="338" y="473" class="ts">route: 0.0.0.0/0 to NAT Gateway</text>
+  <text x="684" y="473" class="ts">route: 0.0.0.0/0 to NAT Gateway</text>
+  <rect x="345" y="484" width="640" height="46" rx="6" class="lb"/>
+  <text x="665" y="504" text-anchor="middle" class="tb">Internal Application Load Balancer (private only) - listener HTTP :80</text>
+  <text x="665" y="521" text-anchor="middle" class="ts">sg alb-internal: 80 from web-sg | forwards to Target Group app-tg :3000 (health check /api/health)</text>
+  <rect x="345" y="548" width="290" height="66" rx="6" class="res"/>
+  <text x="357" y="567" class="tb">Backend EC2 #1 - Node.js / Express :3000</text>
+  <text x="357" y="585" class="ts">no public IP | app-sg: 3000 from alb-internal only</text>
+  <text x="357" y="601" class="ts">initializer: creates the MySQL user</text>
+  <rect x="690" y="548" width="295" height="66" rx="6" class="res"/>
+  <text x="702" y="567" class="tb">Backend EC2 #2 - Node.js / Express :3000</text>
+  <text x="702" y="585" class="ts">no public IP | app-sg: 3000 from alb-internal only</text>
+  <text x="702" y="601" class="ts">follower: reads the shared Secrets Manager secret</text>
+
+  <!-- Row 4: private db subnets -->
+  <rect x="325" y="662" width="330" height="108" rx="8" class="db"/>
+  <rect x="670" y="662" width="335" height="108" rx="8" class="db"/>
+  <text x="338" y="680" class="tb">Private DB subnet 10.1.31.0/24</text>
+  <text x="684" y="680" class="tb">Private DB subnet 10.1.32.0/24</text>
+  <text x="338" y="695" class="ts">route: local only (no internet route)</text>
+  <text x="684" y="695" class="ts">route: local only (no internet route)</text>
+  <rect x="345" y="704" width="290" height="56" rx="6" class="res"/>
+  <text x="357" y="723" class="tb">RDS MySQL 8.4 - primary</text>
+  <text x="357" y="741" class="ts">db-sg: 3306 from app-sg only | not public | encrypted</text>
+  <rect x="690" y="704" width="295" height="56" rx="6" class="res"/>
+  <text x="702" y="723" class="tb">RDS MySQL 8.4 - Multi-AZ standby</text>
+  <text x="702" y="741" class="ts">automatic failover if the primary AZ fails</text>
+  <path d="M635,732 L690,732" class="sync" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text x="662" y="724" text-anchor="middle" class="ts">sync</text>
+
+  <!-- Flows: IGW to ALB -->
+  <path d="M285,175 L345,167" class="flow" marker-end="url(#arrow)"/>
+  <!-- ALB to frontends -->
+  <path d="M590,190 L590,338" class="flow" marker-end="url(#arrow)"/>
+  <path d="M930,190 L930,338" class="flow" marker-end="url(#arrow)"/>
+  <!-- frontends to internal ALB -->
+  <path d="M590,390 L590,484" class="flow" marker-end="url(#arrow)"/>
+  <path d="M930,390 L930,484" class="flow" marker-end="url(#arrow)"/>
+  <!-- internal ALB to backends -->
+  <path d="M590,530 L590,548" class="flow" marker-end="url(#arrow)"/>
+  <path d="M930,530 L930,548" class="flow" marker-end="url(#arrow)"/>
+  <!-- backends to RDS -->
+  <path d="M590,614 L590,704" class="flow" marker-end="url(#arrow)"/>
+  <path d="M930,614 L930,650 L620,650 L620,704" class="flow" marker-end="url(#arrow)"/>
+  <text x="640" y="644" class="ts">TCP 3306 to the RDS endpoint</text>
+  <!-- NAT outbound -->
+  <path d="M345,226 L255,226 L255,200" class="flowd" marker-end="url(#arrowDash)"/>
+
+  <!-- Side notes -->
+  <rect x="30" y="250" width="250" height="132" rx="6" fill="#ffffff" stroke="#90a4ae" stroke-width="1.4"/>
+  <text x="42" y="272" class="tb">Traffic path (test)</text>
+  <text x="42" y="291" class="ts">1. user to public ALB</text>
+  <text x="42" y="307" class="ts">2. ALB to private Nginx (web-tg)</text>
+  <text x="42" y="323" class="ts">3. Nginx to internal ALB (/api/)</text>
+  <text x="42" y="339" class="ts">4. internal ALB to Node.js (app-tg)</text>
+  <text x="42" y="355" class="ts">5. Node.js to RDS MySQL</text>
+  <text x="42" y="372" class="ts">The ALB is the only public entry.</text>
+
+  <rect x="30" y="400" width="250" height="100" rx="6" fill="#ffffff" stroke="#90a4ae" stroke-width="1.4"/>
+  <text x="42" y="422" class="tb">Administration</text>
+  <text x="42" y="441" class="ts">AWS Systems Manager Session</text>
+  <text x="42" y="457" class="ts">Manager. No SSH, no inbound</text>
+  <text x="42" y="473" class="ts">admin ports. Instances use IMDSv2.</text>
+
+  <rect x="30" y="520" width="250" height="112" rx="6" fill="#ffffff" stroke="#90a4ae" stroke-width="1.4"/>
+  <text x="42" y="542" class="tb">Legend</text>
+  <path d="M42,558 L82,558" class="flow" marker-end="url(#arrow)"/>
+  <text x="92" y="562" class="ts">request traffic</text>
+  <path d="M42,578 L82,578" class="flowd" marker-end="url(#arrowDash)"/>
+  <text x="92" y="582" class="ts">outbound-only traffic</text>
+  <rect x="42" y="592" width="14" height="12" class="pub"/><text x="62" y="603" class="ts">public</text>
+  <rect x="110" y="592" width="14" height="12" class="priv"/><text x="130" y="603" class="ts">private</text>
+  <rect x="190" y="592" width="14" height="12" class="db"/><text x="210" y="603" class="ts">database</text>
+  <rect x="42" y="610" width="14" height="12" class="lb"/><text x="62" y="621" class="ts">load balancer</text>
+
+  <text x="30" y="794" class="ts">Private EC2 instances reach the internet only through the NAT Gateway (outbound). S3 bundles are fetched through a free S3 gateway endpoint.</text>
+</svg>
