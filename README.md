@@ -1,6 +1,6 @@
 # AWS 3-Tier Architecture: From Basic to Production-Ready
 
-Module 7 assignment. The application is the Module 4 To-Do app (Nginx frontend, Node.js/Express backend, MySQL database). It is deployed twice on AWS with Terraform:
+Module 7 assignment. The application is the Module 4 To-Do app (Nginx frontend, Node.js/Express backend, MySQL database). It is built with Terraform for two designs. **Part A is deployed on AWS; Part B is design-only and has not been deployed.**
 
 - **Part A**: a basic design. The frontend is in a public subnet, the backend and database are in private subnets.
 - **Part B**: a production-style design. A load balancer is the only public entry point, and the frontend, backend and database are all in private subnets across two Availability Zones.
@@ -122,7 +122,7 @@ A load balancer receives incoming traffic and distributes it across several targ
 
 This application is plain HTTP and the health checks should look at real URLs (`/healthz`, `/api/health`), so Part B uses ALBs.
 
-### 11. How the ALB was set up and where it sits
+### 11. How the ALB is set up (design) and where it sits
 
 Part B uses **two** ALBs:
 
@@ -188,13 +188,19 @@ Then the browser test (add, tick and delete a task, reload to confirm persistenc
 
 ### 18. Which one I would choose for production
 
-I would choose the Part B design. It removes the public IP from the servers, survives the loss of an Availability Zone for most tiers, and replaces a failed instance without users noticing. The extra cost is small compared with the cost of an outage or a breach. For production I would also add HTTPS on the ALB, Auto Scaling groups so failed instances are replaced automatically, and one NAT Gateway per AZ. Part A is fine for a learning lab or a prototype, but it has a public web server and single points of failure.
+I would choose the Part B design. It removes the public IP from the servers, is designed to survive the loss of an Availability Zone for most tiers (this has not been tested), and the load balancers distribute traffic only across healthy targets, so a failed instance is taken out of rotation. Part B does not replace a failed instance automatically: that is not implemented and would need Auto Scaling or another recovery mechanism. The extra cost is small compared with the cost of an outage or a breach. For production I would also add HTTPS on the ALB, Auto Scaling groups so failed instances are replaced automatically, and one NAT Gateway per AZ. Part A is fine for a learning lab or a prototype, but it has a public web server and single points of failure.
 
 ### 19. A challenge and how to handle it
 
-*Challenge: two backend instances share one database user.* When there are two backend servers, each one used to generate its own database password and set it in MySQL, so the second instance would change the password and break the first. The fix in Part B is a shared secret in AWS Secrets Manager: one "initializer" instance creates the MySQL user and stores the password in the secret, and the other waits for it, proves it can log in, and then writes its own `.env`. No password ever goes through Terraform or the logs.
+> **Label:** the challenges below are **possible challenges** that this kind of deployment can run into. They are not a record of a problem I personally hit and fixed, and Part B has not been deployed, so none of them has been tested in this project.
 
-Other challenges I met or can expect: the AWS provider for Terraform could not read the AWS CLI "login" credentials directly (the temporary session was exported to environment variables for the process only), first-boot failures inside user data (read `/var/log/user-data.log` through Session Manager), and Target Groups reporting `unhealthy` while instances are still installing software (wait, then check the health check path and Security Groups).
+*Possible challenge: two backend instances sharing one database user.* With two backend servers, if each instance generated its own password for the application's MySQL user and set it in MySQL, the second instance would overwrite the password and the first instance's connections would start failing. The design in Part B (`part-b-production/secrets.tf` and the user-data scripts) avoids this with one shared secret in AWS Secrets Manager: one "initializer" instance creates the MySQL user and stores the password in the secret, and the other instance waits for it, checks that it can log in, and then writes its own `.env`. The password never goes through Terraform, user data or logs. This is a design decision and it has not been run or tested yet.
+
+Other possible challenges, and how I would handle them:
+
+- **Terraform and temporary AWS CLI credentials.** The Terraform AWS provider may not be able to read credentials created by `aws login`. The documented workaround is to export the short-lived session to environment variables for the current terminal only (see [Deploy, test and clean up](#deploy-test-and-clean-up)).
+- **First-boot failures in user data.** If a server does not come up correctly, read `/var/log/user-data.log` through Session Manager.
+- **Target Groups reporting `unhealthy`.** This can simply mean the instances are still installing software. Wait, then check the health check path and the Security Groups.
 
 ---
 
@@ -223,6 +229,30 @@ Part A evidence, captured from my own AWS account in `ap-south-1`.
 | RDS engine version | ![RDS engine version](screenshots/part-a/a08b-rds-engine-version.png) |
 | Application in the browser | ![Application in the browser](screenshots/part-a/a09-app-browser.png) |
 | API health check | ![API health check](screenshots/part-a/a10-api-health.png) |
+
+#### Part A evidence index and limitations
+
+What each existing screenshot shows, and what it does not. All 15 are captures from my own AWS account in `ap-south-1`. Part A is the only part with screenshots; Part B has none.
+
+| File | Assignment item | What it shows | Limitation |
+|---|---|---|---|
+| `a01-vpc.png` | VPC | VPC `m7-parta-vpc`, state Available, CIDR `10.0.0.0/16` | The list also shows a second, unnamed VPC that is not part of this project |
+| `a02-subnets.png` | Subnets | Four subnets of the VPC (public, private app, two private DB) with CIDRs, in `ap-south-1a` and `ap-south-1b` | None |
+| `a02b-vpc-resource-map.png` | Subnets, route tables, gateways | VPC resource map: 4 subnets, 4 route tables, internet gateway and NAT gateway | None |
+| `a03-route-tables.png` | Route tables | Public route table: `0.0.0.0/0` to the Internet Gateway, plus the local route | The route table list is partly scrolled, so not every row is visible |
+| `a03b-route-table-private-app.png` | Route tables | Private app route table: `0.0.0.0/0` to the NAT Gateway, plus the local route | Same partly scrolled list |
+| `a04-internet-gateway.png` | Internet Gateway | `m7-parta-igw`, state Attached to `m7-parta-vpc` | The list also shows a second, unnamed gateway of another VPC |
+| `a05-nat-gateway.png` | NAT Gateway | `m7-parta-nat`, state Available, in the public subnet, with its public IPv4 address | None |
+| `a06-security-groups.png` | Security Groups | The three Part A Security Groups; inbound rule of `web-sg`: HTTP 80 from `0.0.0.0/0` | Shows only the rules of the selected group |
+| `a06b-app-sg-inbound.png` | Security Groups | Inbound rule of `app-sg`: TCP 3000 from the web Security Group | The source ID is cut off in the column |
+| `a06c-db-sg-inbound.png` | Security Groups | Inbound rule of `db-sg`: MySQL 3306 from the app Security Group | The source ID is cut off in the column |
+| `a07-ec2-instances.png` | EC2 (extra proof) | Web and app instances running; the web instance has a public IPv4 address, the app instance has none | Does not show the subnet; placement is shown by `a02`, `a02b` and the Terraform files |
+| `a08-rds-details.png` | RDS | `m7-parta-mysql` connectivity: Publicly accessible **No**, DB subnet group, VPC, port 3306 | Does not show the engine version (see `a08b`) |
+| `a08b-rds-engine-version.png` | RDS | Engine version 8.4.11, `db.t4g.micro`, master user `admin` | Does not show the connectivity section (see `a08`) |
+| `a09-app-browser.png` | Running application | The To-Do app open in a browser with one task | **The browser URL is not visible. To be retaken with the URL bar shown.** |
+| `a10-api-health.png` | Running application | `/api/health` response `{"status":"ok","database":"connected"}` | **The URL is not visible. To be retaken with the URL shown.** |
+
+Not captured: a Session Manager session on a private instance (optional extra, listed in the checklist as `a11`).
 
 ### Part B evidence (pending)
 

@@ -44,3 +44,6 @@ node_modules/
 # Terraform state files
 *.tfstate
 *.tfstate.*
+
+# Local-only IAM drafts (may contain account details); never commit
+docs/iam/
