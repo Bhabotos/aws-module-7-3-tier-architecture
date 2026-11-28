@@ -5,7 +5,7 @@ Module 7 assignment. The application is the Module 4 To-Do app (Nginx frontend, 
 - **Part A**: a basic design. The frontend is in a public subnet, the backend and database are in private subnets.
 - **Part B**: a production-style design. A load balancer is the only public entry point, and the frontend, backend and database are all in private subnets across two Availability Zones.
 
-> **Status:** Terraform for both parts is written and validated. **Part A is deployed** in `ap-south-1` (42 resources created with Terraform), and its evidence screenshots are stored in `screenshots/part-a/` and shown in [Evidence Screenshots](#evidence-screenshots). **Part B is not deployed yet**: it is planned only, so its end-to-end tests and console screenshots are still pending. Sections that depend on Part B say *pending* and no result is claimed before it has been observed.
+> **Status:** Terraform for both parts is written and validated. **Part A is deployed** in `ap-south-1` (42 resources created with Terraform), and its evidence screenshots are stored in `screenshots/part-a/` and shown in [Evidence Screenshots](#evidence-screenshots). **Part B is not deployed yet**: it is written and validated but has not been applied, so no Part B resource exists, and its end-to-end tests and console screenshots are still pending. Before it can be deployed, an AWS administrator must confirm which IAM permissions boundary applies to the `m7-partb-*` roles (Part A's roles use `m7-parta-role-boundary`; the Part B code does not set a boundary yet). Sections that depend on Part B say *pending* and no result is claimed before it has been observed.
 
 ## Contents
 
@@ -224,6 +224,30 @@ Part A evidence, captured from my own AWS account in `ap-south-1`.
 | Application in the browser | ![Application in the browser](screenshots/part-a/a09-app-browser.png) |
 | API health check | ![API health check](screenshots/part-a/a10-api-health.png) |
 
+### Part B evidence (pending)
+
+**Part B has not been deployed, so no Part B screenshot exists yet.** The table lists the evidence that will be captured from my own AWS account after deployment, with the file name each one will use under `screenshots/part-b/`. No image is linked until a real capture exists, and every row stays *Pending* until then.
+
+| Evidence | Planned file | Status |
+|---|---|---|
+| VPC (`10.1.0.0/16`) | `screenshots/part-b/b01-vpc.png` | Pending |
+| Subnets (8, across two AZs) | `screenshots/part-b/b02-subnets.png` | Pending |
+| Route tables | `screenshots/part-b/b03-route-tables.png` | Pending |
+| NAT Gateway | `screenshots/part-b/b04-nat-gateway.png` | Pending |
+| Security Groups | `screenshots/part-b/b05-security-groups.png` | Pending |
+| Public ALB | `screenshots/part-b/b06-public-alb.png` | Pending |
+| Target Group `web-tg` (healthy) | `screenshots/part-b/b07-web-target-group.png` | Pending |
+| Target Group `app-tg` (healthy) | `screenshots/part-b/b08-app-target-group.png` | Pending |
+| Internal ALB | `screenshots/part-b/b09-internal-alb.png` | Pending |
+| EC2 instances (no public IPv4) | `screenshots/part-b/b10-ec2-private.png` | Pending |
+| RDS (Multi-AZ, not publicly accessible) | `screenshots/part-b/b11-rds-multi-az.png` | Pending |
+| Application through the ALB in a browser | `screenshots/part-b/b12-app-via-alb.png` | Pending |
+| End-to-end test output | `screenshots/part-b/b13-end-to-end-test.png` | Pending |
+| Private-access check | `screenshots/part-b/b14-private-check.png` | Pending |
+| Session Manager session | `screenshots/part-b/b15-session-manager.png` | Pending |
+
+The exact content each screenshot must show is in [docs/screenshot-checklist.md](docs/screenshot-checklist.md).
+
 ## Deploy, test and clean up
 
 **Prerequisites:** Terraform 1.5 or newer, AWS CLI v2 with a profile named `devops` (region `ap-south-1`), PowerShell, and the Module 4 source folder.
@@ -248,6 +272,38 @@ $c = aws configure export-credentials --profile devops --format process | Conver
 $env:AWS_ACCESS_KEY_ID = $c.AccessKeyId; $env:AWS_SECRET_ACCESS_KEY = $c.SecretAccessKey; $env:AWS_SESSION_TOKEN = $c.SessionToken
 terraform plan -var "aws_profile=" -out tfplan
 ```
+
+### Part B: deployment and test instructions (not yet run)
+
+> **Part B has not been deployed and none of the steps below has been run.** No Part B result is claimed in this README. These are the planned steps, to be run only after the checks below are done.
+
+**Before deploying**
+
+1. An AWS administrator must confirm whether a permissions boundary is required for the `m7-partb-*` IAM roles and, if so, which policy name applies. Part A's roles use `m7-parta-role-boundary`. The Part B code (`iam.tf`) does not set a boundary yet and will be updated only after that confirmation. Without it, role creation may be denied at apply time.
+2. Part B creates its own VPC (`10.1.0.0/16`), bucket, roles, RDS and state, so it does not change Part A. Both stay billed while they exist: the combined list-price estimate is about 0.33 USD per hour (see [Cost notes](#cost-notes)).
+3. Build the bundles (`scripts\build-bundles.ps1`) and export fresh temporary credentials, as in the Part A steps above. Use a **new** plan file name; do not reuse the old plan files, which are out of date.
+
+**Deploy (needs explicit approval before the apply step)**
+
+```powershell
+Set-Location .\part-b-production
+terraform init
+terraform validate
+terraform plan -var "aws_profile=" -out partb-plan.tfplan   # review the plan first
+terraform apply partb-plan.tfplan                            # creates billable resources
+terraform output
+```
+
+**Test** (after the Target Groups report `healthy`, usually 5 to 10 minutes after the apply)
+
+```powershell
+$alb = terraform output -raw app_url
+curl.exe -i "$alb/healthz"        # public ALB -> Nginx
+curl.exe -i "$alb/api/health"     # ALB -> Nginx -> internal ALB -> Node.js -> RDS
+curl.exe -i "$alb/api/tasks"      # data comes back from MySQL
+```
+
+Then open the `app_url` in a browser and add a task, check both Target Groups in the Console, and confirm the private-access checks (no public IPv4 on any instance, RDS not publicly accessible). Capture the screenshots listed in the [Part B evidence table](#part-b-evidence-pending) and update that table only with files that really exist. Record the real outputs in the README at that point.
 
 **Clean up (important: the NAT Gateway, load balancers and RDS are billed per hour):**
 
