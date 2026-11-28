@@ -249,8 +249,8 @@ What each existing screenshot shows, and what it does not. All 15 are captures f
 | `a07-ec2-instances.png` | EC2 (extra proof) | Web and app instances running; the web instance has a public IPv4 address, the app instance has none | Does not show the subnet; placement is shown by `a02`, `a02b` and the Terraform files |
 | `a08-rds-details.png` | RDS | `m7-parta-mysql` connectivity: Publicly accessible **No**, DB subnet group, VPC, port 3306 | Does not show the engine version (see `a08b`) |
 | `a08b-rds-engine-version.png` | RDS | Engine version 8.4.11, `db.t4g.micro`, master user `admin` | Does not show the connectivity section (see `a08`) |
-| `a09-app-browser.png` | Running application | The To-Do app open in a browser with one task | **The browser URL is not visible. To be retaken with the URL bar shown.** |
-| `a10-api-health.png` | Running application | `/api/health` response `{"status":"ok","database":"connected"}` | **The URL is not visible. To be retaken with the URL shown.** |
+| `a09-app-browser.png` | Running application | The To-Do app loaded in a browser at the web instance's public address (URL bar visible, marked "Not secure" because the app is served over plain HTTP), with one task in the list | Shows the task in the list, not the moment it was added. The browser bookmarks bar is also visible |
+| `a10-api-health.png` | Running application | `/api/health` opened in the browser at the same address (URL bar visible), response `{"status":"ok","database":"connected"}` | The browser bookmarks bar is also visible |
 
 Not captured: a Session Manager session on a private instance (optional extra, listed in the checklist as `a11`).
 

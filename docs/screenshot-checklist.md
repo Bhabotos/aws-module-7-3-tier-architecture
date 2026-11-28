@@ -36,8 +36,8 @@ Rules for every screenshot: it must be a real capture of my own account (region 
 | `a06-security-groups.png` | Inbound rules of web-sg (80), app-sg (3000 from web-sg), db-sg (3306 from app-sg) | [x] |
 | `a07-ec2-instances.png` | Web instance with a public IP; App instance with no public IP | [x] |
 | `a08-rds-details.png` | RDS instance: engine MySQL 8.4, **Publicly accessible: No**, private subnet group | [x] (the engine version is in `a08b-rds-engine-version.png`; `a08` and `a08b` together are the evidence) |
-| `a09-app-browser.png` | The To-Do app open in a browser (URL visible), with a task added | [ ] exists, but the URL is not visible; retake pending |
-| `a10-api-health.png` | `/api/health` response in the browser or terminal | [x] (URL not visible; retake planned) |
+| `a09-app-browser.png` | The To-Do app open in a browser (URL visible), with a task added | [x] retaken; the URL bar is visible and the list shows one task (the capture does not show the moment it was added) |
+| `a10-api-health.png` | `/api/health` response in the browser or terminal | [x] retaken; the URL bar shows the `/api/health` address |
 | `a11-session-manager.png` | A Session Manager session on a private instance (proof no SSH is used) | [ ] |
 
 Extra Part A captures that exist and are indexed in `README.md`: `a02b-vpc-resource-map.png`, `a03b-route-table-private-app.png`, `a06b-app-sg-inbound.png`, `a06c-db-sg-inbound.png`, `a08b-rds-engine-version.png`.
