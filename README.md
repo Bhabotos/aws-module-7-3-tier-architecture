@@ -5,7 +5,7 @@ Module 7 assignment. The application is the Module 4 To-Do app (Nginx frontend, 
 - **Part A**: a basic design. The frontend is in a public subnet, the backend and database are in private subnets.
 - **Part B**: a production-style design. A load balancer is the only public entry point, and the frontend, backend and database are all in private subnets across two Availability Zones.
 
-> **Status:** Terraform for both parts is written, validated and planned. The AWS deployment, the end-to-end tests and the console screenshots are still to be completed. Sections that depend on them say *pending* and no result is claimed before it has been observed.
+> **Status:** Terraform for both parts is written and validated. **Part A is deployed** in `ap-south-1` (42 resources created with Terraform), and its evidence screenshots are stored in `screenshots/part-a/` and shown in [Evidence Screenshots](#evidence-screenshots). **Part B is not deployed yet**: it is planned only, so its end-to-end tests and console screenshots are still pending. Sections that depend on Part B say *pending* and no result is claimed before it has been observed.
 
 ## Contents
 
@@ -200,7 +200,29 @@ Other challenges I met or can expect: the AWS provider for Terraform could not r
 
 ## Proof of work (screenshots)
 
-*Pending: the screenshots are taken from my own AWS account after deployment. The full list and the file names are in [docs/screenshot-checklist.md](docs/screenshot-checklist.md). Nothing is shown here until a real screenshot exists.*
+*Part A: the screenshots were captured from my own AWS account after the deployment and are linked in the Evidence Screenshots table below. Part B: pending, because Part B has not been deployed; nothing is shown for it until a real screenshot exists. The full list and the file names are in [docs/screenshot-checklist.md](docs/screenshot-checklist.md).*
+
+### Evidence Screenshots
+
+Part A evidence, captured from my own AWS account in `ap-south-1`.
+
+| Evidence | Screenshot |
+|---|---|
+| VPC | ![VPC](screenshots/part-a/a01-vpc.png) |
+| Subnets | ![Subnets](screenshots/part-a/a02-subnets.png) |
+| VPC resource map | ![VPC resource map](screenshots/part-a/a02b-vpc-resource-map.png) |
+| Route tables | ![Route tables](screenshots/part-a/a03-route-tables.png) |
+| Private app route table | ![Private app route table](screenshots/part-a/a03b-route-table-private-app.png) |
+| Internet Gateway | ![Internet Gateway](screenshots/part-a/a04-internet-gateway.png) |
+| NAT Gateway | ![NAT Gateway](screenshots/part-a/a05-nat-gateway.png) |
+| Security Groups | ![Security Groups](screenshots/part-a/a06-security-groups.png) |
+| App Security Group inbound rules | ![App Security Group inbound rules](screenshots/part-a/a06b-app-sg-inbound.png) |
+| DB Security Group inbound rules | ![DB Security Group inbound rules](screenshots/part-a/a06c-db-sg-inbound.png) |
+| EC2 instances | ![EC2 instances](screenshots/part-a/a07-ec2-instances.png) |
+| RDS details | ![RDS details](screenshots/part-a/a08-rds-details.png) |
+| RDS engine version | ![RDS engine version](screenshots/part-a/a08b-rds-engine-version.png) |
+| Application in the browser | ![Application in the browser](screenshots/part-a/a09-app-browser.png) |
+| API health check | ![API health check](screenshots/part-a/a10-api-health.png) |
 
 ## Deploy, test and clean up
 
