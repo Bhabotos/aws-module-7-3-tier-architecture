@@ -1,11 +1,11 @@
 # AWS 3-Tier Architecture: From Basic to Production-Ready
 
-Module 7 assignment. The application is the Module 4 To-Do app (Nginx frontend, Node.js/Express backend, MySQL database). It is built with Terraform for two designs. **Part A is deployed on AWS; Part B is design-only and has not been deployed.**
+Module 7 assignment. The application is the Module 4 To-Do app (Nginx frontend, Node.js/Express backend, MySQL database). It is built with Terraform for two designs. **Part A and Part B have both been deployed on AWS.**
 
 - **Part A**: a basic design. The frontend is in a public subnet, the backend and database are in private subnets.
 - **Part B**: a production-style design. A load balancer is the only public entry point, and the frontend, backend and database are all in private subnets across two Availability Zones.
 
-> **Status:** Terraform for both parts is written and validated. **Part A is deployed** in `ap-south-1` (42 resources created with Terraform), and its evidence screenshots are stored in `screenshots/part-a/` and shown in [Evidence Screenshots](#evidence-screenshots). **Part B is not deployed yet**: it is written and validated but has not been applied, so no Part B resource exists, and its end-to-end tests and console screenshots are still pending. Before it can be deployed, an AWS administrator must confirm which IAM permissions boundary applies to the `m7-partb-*` roles (Part A's roles use `m7-parta-role-boundary`; the Part B code does not set a boundary yet). Sections that depend on Part B say *pending* and no result is claimed before it has been observed.
+> **Status:** Terraform for both parts is written and validated. **Part A is deployed** in `ap-south-1` (42 resources created with Terraform), and its evidence screenshots are stored in `screenshots/part-a/` and shown in [Evidence Screenshots](#evidence-screenshots). **Part B has been deployed** in `ap-south-1`, and its evidence screenshots are stored in `part-b-production/screenshots/part-b/` and shown in [Part B Evidence Screenshots](#part-b-production-ready-3-tier-architecture-1). Some Part B evidence is still pending: the recorded end-to-end test outputs through the ALB (section 15) and a connectivity test showing that the private servers and RDS (port 3306) cannot be reached from the internet have not been captured. No result is claimed before it has been observed.
 
 ## Contents
 
@@ -27,7 +27,8 @@ part-a-basic/         Terraform for Part A (its own state)
 part-b-production/    Terraform for Part B (its own state)
 scripts/              build-bundles.ps1 (builds the two application bundles)
 diagrams/             architecture diagrams (SVG and PNG)
-screenshots/          AWS Console and browser evidence (part-a/, part-b/)
+screenshots/          Part A AWS Console and browser evidence (part-a/)
+part-b-production/screenshots/part-b/   Part B AWS Console and browser evidence
 docs/                 screenshot checklist
 ```
 
@@ -150,7 +151,7 @@ Users open the public ALB's DNS name in a browser. The ALB listens on port 80 an
 
 ### 15. End-to-end connectivity test (user, load balancer, frontend, backend, database)
 
-The test follows the real path. *Results are pending the deployment; they will be filled in with the actual outputs.*
+The test follows the real path. *Status: Part B is deployed. Both backend instances passed local health checks; that output was not saved in the repository. In the Console, both `app-tg` targets and both `web-tg` targets report **Healthy** ([`b09`](part-b-production/screenshots/part-b/b09-target-health.png), [`b09a`](part-b-production/screenshots/part-b/b09a-web-tg-target-health.png)), with health check paths `/api/health` and `/healthz` ([`b08b`](part-b-production/screenshots/part-b/b08b-app-tg-health-check-settings.png), [`b08c`](part-b-production/screenshots/part-b/b08c-web-tg-health-check-settings.png)). The app page and a `{"status":"ok","database":"connected"}` response were captured in a browser ([`b12`](part-b-production/screenshots/part-b/b12-app-browser.png), [`b13`](part-b-production/screenshots/part-b/b13-app-health.png)). The URL bar is not visible in either capture, so these screenshots do not prove that the browser reached the app through the public ALB. The curl commands below, the browser add/tick/delete test and the port 3306 test from the internet have not been recorded yet.*
 
 ```powershell
 $alb = terraform output -raw app_url          # run in part-b-production
@@ -192,9 +193,11 @@ I would choose the Part B design. It removes the public IP from the servers, is 
 
 ### 19. A challenge and how to handle it
 
-> **Label:** the challenges below are **possible challenges** that this kind of deployment can run into. They are not a record of a problem I personally hit and fixed, and Part B has not been deployed, so none of them has been tested in this project.
+*Challenge I hit during the Part B deployment: the permissions boundary blocked Secrets Manager.* On first boot, the backend user data on `m7-partb-app-1` (the "initializer") tried to read the RDS master credentials from AWS Secrets Manager and failed with an `AccessDeniedException` on `secretsmanager:GetSecretValue`. The error said that no permissions boundary allowed the action: the role's own policy granted it, but a permissions boundary limits what a role can do, so the boundary on the `m7-partb-*` roles (`m7-partb-role-boundary`) also has to allow it. The cloud-init final stage on that instance failed, and `m7-partb-app-2` (the "follower") stayed waiting for the initializer to publish the application password. This was found by reading the EC2 console output (system log) of both backend instances. It was resolved before the app instances became healthy: the same two instances later report **Healthy** in `app-tg`, whose health check is `/api/health` ([`b09`](part-b-production/screenshots/part-b/b09-target-health.png), [`b08b`](part-b-production/screenshots/part-b/b08b-app-tg-health-check-settings.png)). The boundary policy is not managed by this Terraform code, so the exact change made to it is not recorded in this repository. Lesson: when roles carry a permissions boundary, every action the instances need (here `secretsmanager:GetSecretValue`) must be allowed by both the role policy and the boundary.
 
-*Possible challenge: two backend instances sharing one database user.* With two backend servers, if each instance generated its own password for the application's MySQL user and set it in MySQL, the second instance would overwrite the password and the first instance's connections would start failing. The design in Part B (`part-b-production/secrets.tf` and the user-data scripts) avoids this with one shared secret in AWS Secrets Manager: one "initializer" instance creates the MySQL user and stores the password in the secret, and the other instance waits for it, checks that it can log in, and then writes its own `.env`. The password never goes through Terraform, user data or logs. This is a design decision and it has not been run or tested yet.
+> **Label:** the challenges below are **possible challenges** that this kind of deployment can run into. They are not a record of a problem I personally hit and fixed. Part B has since been deployed, but none of these scenarios has been tested deliberately in this project.
+
+*Possible challenge: two backend instances sharing one database user.* With two backend servers, if each instance generated its own password for the application's MySQL user and set it in MySQL, the second instance would overwrite the password and the first instance's connections would start failing. The design in Part B (`part-b-production/secrets.tf` and the user-data scripts) avoids this with one shared secret in AWS Secrets Manager: one "initializer" instance creates the MySQL user and stores the password in the secret, and the other instance waits for it, checks that it can log in, and then writes its own `.env`. The password is designed never to go through Terraform, user data or logs. What the deployment evidence shows: this design ran in the Part B deployment. The EC2 console output shows `m7-partb-app-1` acting as the initializer and `m7-partb-app-2` as the follower waiting for the password, and both backend instances later report **Healthy** in `app-tg` on `/api/health`. What has not been independently verified: the follower's later log lines (the saved console output ends while it is still waiting), the logs after the boundary fix, and a deliberate race test with both instances starting at the same moment.
 
 Other possible challenges, and how I would handle them:
 
@@ -206,7 +209,7 @@ Other possible challenges, and how I would handle them:
 
 ## Proof of work (screenshots)
 
-*Part A: the screenshots were captured from my own AWS account after the deployment and are linked in the Evidence Screenshots table below. Part B: pending, because Part B has not been deployed; nothing is shown for it until a real screenshot exists. The full list and the file names are in [docs/screenshot-checklist.md](docs/screenshot-checklist.md).*
+*Part A: the screenshots were captured from my own AWS account after the deployment and are linked in the Evidence Screenshots table below. Part B: the screenshots were captured from my own AWS account after the Part B deployment and are shown in the Part B Evidence Screenshots table below. The full list and the file names are in [docs/screenshot-checklist.md](docs/screenshot-checklist.md).*
 
 ### Evidence Screenshots
 
@@ -232,7 +235,7 @@ Part A evidence, captured from my own AWS account in `ap-south-1`.
 
 #### Part A evidence index and limitations
 
-What each existing screenshot shows, and what it does not. All 15 are captures from my own AWS account in `ap-south-1`. Part A is the only part with screenshots; Part B has none.
+What each existing screenshot shows, and what it does not. All 15 are captures from my own AWS account in `ap-south-1`. Part B screenshots are shown separately in the Part B section below.
 
 | File | Assignment item | What it shows | Limitation |
 |---|---|---|---|
@@ -254,29 +257,53 @@ What each existing screenshot shows, and what it does not. All 15 are captures f
 
 Not captured: a Session Manager session on a private instance (optional extra, listed in the checklist as `a11`).
 
-### Part B evidence (pending)
+### Part B: Production-Ready 3-Tier Architecture
 
-**Part B has not been deployed, so no Part B screenshot exists yet.** The table lists the evidence that will be captured from my own AWS account after deployment, with the file name each one will use under `screenshots/part-b/`. No image is linked until a real capture exists, and every row stays *Pending* until then.
+#### Evidence Screenshots
 
-| Evidence | Planned file | Status |
-|---|---|---|
-| VPC (`10.1.0.0/16`) | `screenshots/part-b/b01-vpc.png` | Pending |
-| Subnets (8, across two AZs) | `screenshots/part-b/b02-subnets.png` | Pending |
-| Route tables | `screenshots/part-b/b03-route-tables.png` | Pending |
-| NAT Gateway | `screenshots/part-b/b04-nat-gateway.png` | Pending |
-| Security Groups | `screenshots/part-b/b05-security-groups.png` | Pending |
-| Public ALB | `screenshots/part-b/b06-public-alb.png` | Pending |
-| Target Group `web-tg` (healthy) | `screenshots/part-b/b07-web-target-group.png` | Pending |
-| Target Group `app-tg` (healthy) | `screenshots/part-b/b08-app-target-group.png` | Pending |
-| Internal ALB | `screenshots/part-b/b09-internal-alb.png` | Pending |
-| EC2 instances (no public IPv4) | `screenshots/part-b/b10-ec2-private.png` | Pending |
-| RDS (Multi-AZ, not publicly accessible) | `screenshots/part-b/b11-rds-multi-az.png` | Pending |
-| Application through the ALB in a browser | `screenshots/part-b/b12-app-via-alb.png` | Pending |
-| End-to-end test output | `screenshots/part-b/b13-end-to-end-test.png` | Pending |
-| Private-access check | `screenshots/part-b/b14-private-check.png` | Pending |
-| Session Manager session | `screenshots/part-b/b15-session-manager.png` | Pending |
+Part B evidence, captured from my own AWS account in `ap-south-1`.
 
-The exact content each screenshot must show is in [docs/screenshot-checklist.md](docs/screenshot-checklist.md).
+| Evidence | Screenshot |
+|---|---|
+| VPC | ![VPC](part-b-production/screenshots/part-b/b01-vpc-details.png) |
+| Subnets | ![Subnets](part-b-production/screenshots/part-b/b02-subnets.png) |
+| Route tables | ![Route tables](part-b-production/screenshots/part-b/b03-route-tables.png) |
+| Route table subnet associations | ![Route table subnet associations](part-b-production/screenshots/part-b/b03a-rt-subnet-associations.png) |
+| Public route table routes | ![Public route table routes](part-b-production/screenshots/part-b/b03b-rt-public-routes.png) |
+| Private route table 1 routes | ![Private route table 1 routes](part-b-production/screenshots/part-b/b03c-rt-private-1-routes.png) |
+| Private route table 2 routes | ![Private route table 2 routes](part-b-production/screenshots/part-b/b03d-rt-private-2-routes.png) |
+| Private DB route table routes | ![Private DB route table routes](part-b-production/screenshots/part-b/b03e-rt-private-db-routes.png) |
+| NAT Gateway | ![NAT Gateway](part-b-production/screenshots/part-b/b04-nat-gateway.png) |
+| Security Groups | ![Security Groups](part-b-production/screenshots/part-b/b05-security-groups.png) |
+| Public ALB Security Group inbound rules | ![Public ALB Security Group inbound rules](part-b-production/screenshots/part-b/b05a-sg-alb-public-inbound.png) |
+| Internal ALB Security Group inbound rules | ![Internal ALB Security Group inbound rules](part-b-production/screenshots/part-b/b05b-sg-alb-internal-inbound.png) |
+| Web Security Group inbound rules | ![Web Security Group inbound rules](part-b-production/screenshots/part-b/b05c-sg-web-inbound.png) |
+| App Security Group inbound rules | ![App Security Group inbound rules](part-b-production/screenshots/part-b/b05d-sg-app-inbound.png) |
+| DB Security Group inbound rules | ![DB Security Group inbound rules](part-b-production/screenshots/part-b/b05e-sg-db-inbound.png) |
+| ALB details | ![ALB details](part-b-production/screenshots/part-b/b06-alb-details.png) |
+| Load balancers | ![Load balancers](part-b-production/screenshots/part-b/b06a-load-balancers-list.png) |
+| Internal ALB details | ![Internal ALB details](part-b-production/screenshots/part-b/b06b-internal-alb-details.png) |
+| ALB listeners | ![ALB listeners](part-b-production/screenshots/part-b/b07-alb-listeners.png) |
+| Internal ALB listeners | ![Internal ALB listeners](part-b-production/screenshots/part-b/b07a-internal-alb-listeners.png) |
+| Target Group | ![Target Group](part-b-production/screenshots/part-b/b08-target-group.png) |
+| Target Groups | ![Target Groups](part-b-production/screenshots/part-b/b08a-target-groups-list.png) |
+| App Target Group health check settings | ![App Target Group health check settings](part-b-production/screenshots/part-b/b08b-app-tg-health-check-settings.png) |
+| Web Target Group health check settings | ![Web Target Group health check settings](part-b-production/screenshots/part-b/b08c-web-tg-health-check-settings.png) |
+| Target health | ![Target health](part-b-production/screenshots/part-b/b09-target-health.png) |
+| Web Target Group target health | ![Web Target Group target health](part-b-production/screenshots/part-b/b09a-web-tg-target-health.png) |
+| RDS details | ![RDS details](part-b-production/screenshots/part-b/b10-rds-details.png) |
+| RDS connectivity | ![RDS connectivity](part-b-production/screenshots/part-b/b11-rds-connectivity.png) |
+| Application in the browser | ![Application in the browser](part-b-production/screenshots/part-b/b12-app-browser.png) |
+| Application health check | ![Application health check](part-b-production/screenshots/part-b/b13-app-health.png) |
+| EC2 instances | ![EC2 instances](part-b-production/screenshots/part-b/b14-ec2-instances.png) |
+| App-1 instance details | ![App-1 instance details](part-b-production/screenshots/part-b/b14a-ec2-app-1-details.png) |
+| App-2 instance details | ![App-2 instance details](part-b-production/screenshots/part-b/b14b-ec2-app-2-details.png) |
+| Private app subnet details | ![Private app subnet details](part-b-production/screenshots/part-b/b15-private-access-check.png) |
+| Private app subnet routes | ![Private app subnet routes](part-b-production/screenshots/part-b/b15a-private-app-subnet-routes.png) |
+| Session Manager session on App-1 | ![Session Manager session on App-1](part-b-production/screenshots/part-b/b16-session-manager-session.png) |
+| SSM Agent status on App-1 | ![SSM Agent status on App-1](part-b-production/screenshots/part-b/b16a-ssm-agent-status-app-1.png) |
+| Web-1 instance details | ![Web-1 instance details](part-b-production/screenshots/part-b/b17-web-instance-1-details.png) |
+| Web-2 instance details | ![Web-2 instance details](part-b-production/screenshots/part-b/b18-web-instance-2-details.png) |
 
 ## Deploy, test and clean up
 
@@ -303,13 +330,13 @@ $env:AWS_ACCESS_KEY_ID = $c.AccessKeyId; $env:AWS_SECRET_ACCESS_KEY = $c.SecretA
 terraform plan -var "aws_profile=" -out tfplan
 ```
 
-### Part B: deployment and test instructions (not yet run)
+### Part B: deployment and test instructions
 
-> **Part B has not been deployed and none of the steps below has been run.** No Part B result is claimed in this README. These are the planned steps, to be run only after the checks below are done.
+> **Part B has been deployed** in `ap-south-1` with the steps below, and both Target Groups report all targets healthy (see the [Part B evidence table](#part-b-production-ready-3-tier-architecture-1)). Both backend instances passed local health checks. A Session Manager session on `m7-partb-app-1` and the configuration checks (no public IPv4 on any of the four instances, private app subnet routed through the NAT Gateway, RDS not publicly accessible) are captured in the evidence table. The test steps are otherwise only partly recorded: the curl output through the public ALB, the browser add/tick/delete test and a connectivity test from the internet (including RDS port 3306) have not been captured, so no result is claimed for them.
 
 **Before deploying**
 
-1. An AWS administrator must confirm whether a permissions boundary is required for the `m7-partb-*` IAM roles and, if so, which policy name applies. Part A's roles use `m7-parta-role-boundary`. The Part B code (`iam.tf`) does not set a boundary yet and will be updated only after that confirmation. Without it, role creation may be denied at apply time.
+1. The `m7-partb-*` IAM roles need a permissions boundary. Part A's roles use `m7-parta-role-boundary`; the Part B code (`iam.tf`) sets `m7-partb-role-boundary`. Without a boundary the account allows, role creation may be denied at apply time.
 2. Part B creates its own VPC (`10.1.0.0/16`), bucket, roles, RDS and state, so it does not change Part A. Both stay billed while they exist: the combined list-price estimate is about 0.33 USD per hour (see [Cost notes](#cost-notes)).
 3. Build the bundles (`scripts\build-bundles.ps1`) and export fresh temporary credentials, as in the Part A steps above. Use a **new** plan file name; do not reuse the old plan files, which are out of date.
 
@@ -333,7 +360,7 @@ curl.exe -i "$alb/api/health"     # ALB -> Nginx -> internal ALB -> Node.js -> R
 curl.exe -i "$alb/api/tasks"      # data comes back from MySQL
 ```
 
-Then open the `app_url` in a browser and add a task, check both Target Groups in the Console, and confirm the private-access checks (no public IPv4 on any instance, RDS not publicly accessible). Capture the screenshots listed in the [Part B evidence table](#part-b-evidence-pending) and update that table only with files that really exist. Record the real outputs in the README at that point.
+Then open the `app_url` in a browser and add a task, check both Target Groups in the Console, and confirm the private-access checks (no public IPv4 on any instance, RDS not publicly accessible). Capture the screenshots listed in the [Part B evidence table](#part-b-production-ready-3-tier-architecture-1) and update that table only with files that really exist. Record the real outputs in the README at that point.
 
 **Clean up (important: the NAT Gateway, load balancers and RDS are billed per hour):**
 
